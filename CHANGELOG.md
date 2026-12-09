@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- CLI đọc được file JSON có BOM UTF-8 (chuỗi gốc, nội dung).
+
 ## 0.2.0
 
 - Biến `{{t.<khoá>}}` trong layout: chữ theo ngôn ngữ đang hiển thị, qua

@@ -203,7 +203,7 @@ BuildOutput buildManifest(
       }
       Object? decoded;
       try {
-        decoded = jsonDecode(file.readAsStringSync());
+        decoded = jsonDecode(readJsonText(file));
       } on FormatException catch (error) {
         errors.add('$kind/$id: JSON lỗi: ${error.message}');
         continue;
@@ -276,6 +276,13 @@ BuildOutput buildManifest(
     objects: objects,
     warnings: warnings,
   );
+}
+
+/// Nội dung file JSON, bỏ BOM UTF-8 ở đầu (file lưu bằng một số editor
+/// Windows có BOM, `jsonDecode` không đọc được).
+String readJsonText(File file) {
+  final text = file.readAsStringSync();
+  return text.startsWith('\uFEFF') ? text.substring(1) : text;
 }
 
 /// Khoá mới chỉ dùng cho layout từ xa: không cần có trong chuỗi gốc của app.
@@ -674,7 +681,7 @@ class _ArbSource extends StringsSource {
   Map<String, Set<String>>? _allowed;
 
   Map<String, Set<String>> get allowed => _allowed ??= arbOverridableKeys(
-    jsonDecode(file.readAsStringSync()) as Map<String, dynamic>,
+    jsonDecode(readJsonText(file)) as Map<String, dynamic>,
   );
 
   @override
@@ -768,7 +775,7 @@ class _JsonSource extends StringsSource {
     if (!file.existsSync()) {
       return null;
     }
-    return flattenTranslations(jsonDecode(file.readAsStringSync()));
+    return flattenTranslations(jsonDecode(readJsonText(file)));
   });
 
   @override

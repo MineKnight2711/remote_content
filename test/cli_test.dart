@@ -235,9 +235,11 @@ void main() {
             'langs/vi.json': {
               'menu': {'profile': 'Hồ sơ', 'only_vi': 'Chỉ có tiếng Việt'},
             },
-            'langs/en.json': {
-              'menu': {'profile': 'Profile'},
-            },
+            // Có BOM UTF-8 như file lưu từ một số editor.
+            'langs/en.json':
+                '\uFEFF${jsonEncode({
+                  'menu': {'profile': 'Profile'},
+                })}',
             'content/demo/strings/vi.json': {
               'menu.profile': 'Hồ sơ cá nhân',
               'remote.edit': 'Sửa hồ sơ',
