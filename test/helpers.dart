@@ -1,4 +1,6 @@
 import 'dart:convert';
+
+import 'package:flutter/services.dart';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -25,7 +27,18 @@ class FakeWorker {
     return sha;
   }
 
-  http.Client client() => MockClient((request) async {
+  http.Client client() => MockClient(handle);
+
+  /// Nhiều server theo host (`content.test` là chính, còn lại là bản sao).
+  static http.Client hosts(Map<String, FakeWorker> workers) =>
+      MockClient((request) async {
+        final worker = workers[request.url.host];
+        return worker == null
+            ? http.Response('no host', 404)
+            : worker.handle(request);
+      });
+
+  Future<http.Response> handle(http.Request request) async {
     if (fail) {
       return http.Response('down', 500);
     }
@@ -56,7 +69,23 @@ class FakeWorker {
           : http.Response.bytes(bytes, 200);
     }
     return http.Response('not found', 404);
-  });
+  }
+}
+
+/// AssetBundle giả cho snapshot đóng kèm.
+class FakeBundle extends CachingAssetBundle {
+  FakeBundle(this.files);
+
+  final Map<String, List<int>> files;
+
+  @override
+  Future<ByteData> load(String key) async {
+    final bytes = files[key];
+    if (bytes == null) {
+      throw StateError('Không có asset $key');
+    }
+    return ByteData.sublistView(Uint8List.fromList(bytes));
+  }
 }
 
 Map<String, dynamic> readFixture(String name) =>

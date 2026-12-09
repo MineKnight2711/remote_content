@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 
@@ -40,6 +41,7 @@ abstract final class RemoteContent {
     EnvOverrideStore? envOverrideStore,
     ContentStore? store,
     http.Client? httpClient,
+    AssetBundle? bundle,
   }) async {
     RemoteContent.host = host;
     try {
@@ -48,6 +50,7 @@ abstract final class RemoteContent {
         store: store ?? await ContentStore.open(),
         envOverrideStore: envOverrideStore,
         httpClient: httpClient,
+        bundle: bundle,
       );
       await RemoteUi.init(repository);
       return await Get.putAsync<ContentRepository>(

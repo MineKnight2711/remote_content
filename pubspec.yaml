@@ -2,7 +2,7 @@ name: remote_content
 description: >-
   Nội dung từ xa cho app Flutter + GetX: chuỗi, widget (slot) và màn hình
   qua Cloudflare R2 + Worker, render bằng Stac, manifest ký Ed25519.
-version: 0.2.1
+version: 0.3.0
 repository: https://github.com/MineKnight2711/remote_content
 publish_to: none
 

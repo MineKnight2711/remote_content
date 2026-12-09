@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
@@ -24,22 +25,28 @@ class RemoteUiDocument {
   final Map<String, dynamic> json;
 }
 
-/// Nguồn nội dung từ xa: đọc cache trên đĩa trước, tải bản mới ở nền,
-/// kiểm sha256 rồi áp dụng ngay. Mọi lỗi đều dẫn về UI/ARB có sẵn.
+/// Nguồn nội dung từ xa: đọc cache trên đĩa trước (máy chưa có cache thì
+/// lấy snapshot đóng kèm bản build), tải bản mới ở nền (địa chỉ chính rồi tới
+/// các bản sao), kiểm sha256 rồi áp dụng ngay. Server lỗi, mất mạng, 404 đều
+/// giữ nguyên bản đang có; chỉ manifest hợp lệ và mới hơn mới thay được nội
+/// dung. Mọi lỗi render đều dẫn về UI/ARB có sẵn.
 class ContentRepository extends GetxService with WidgetsBindingObserver {
   ContentRepository({
     required this._config,
     required ContentStore store,
     EnvOverrideStore? envOverrideStore,
     http.Client? httpClient,
+    AssetBundle? bundle,
   }) : _store = store,
        _envStore = envOverrideStore ?? store.envOverrideStore,
-       _http = httpClient ?? http.Client();
+       _http = httpClient ?? http.Client(),
+       _bundle = bundle ?? rootBundle;
 
   final ContentConfig _config;
   final ContentStore _store;
   final EnvOverrideStore _envStore;
   final http.Client _http;
+  final AssetBundle _bundle;
 
   /// Tăng khi bộ chuỗi đang dùng thay đổi (bản mới, bị kill, đổi môi trường).
   final RxInt stringsRevision = 0.obs;
@@ -68,6 +75,7 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
     if (override != null) {
       env.value = override;
     }
+    await _seedFromBundle();
     await _loadFromDisk();
     WidgetsBinding.instance.addObserver(this);
     unawaited(refresh(force: true));
@@ -200,38 +208,57 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
   Future<void> _refresh() async {
     final currentEnv = env.value;
     _lastRefreshAt = DateTime.now();
+    final bases = _config.baseUrls;
+    for (var i = 0; i < bases.length; i++) {
+      if (currentEnv != env.value) {
+        return;
+      }
+      final done = await _refreshFrom(bases[i], currentEnv);
+      if (done) {
+        return;
+      }
+      if (i + 1 < bases.length) {
+        _log('Thử bản sao ${bases[i + 1].host}');
+      }
+    }
+  }
+
+  /// Kiểm manifest ở [base]. `true` khi xong việc ở đây (không đổi, hoặc đã
+  /// áp dụng bản mới); `false` khi nên thử địa chỉ kế tiếp (lỗi mạng, HTTP
+  /// lỗi, manifest sai chữ ký/cũ hơn, thiếu file).
+  Future<bool> _refreshFrom(Uri base, ContentEnv currentEnv) async {
     try {
       final etag = _active == null ? null : await _store.readEtag(currentEnv);
       final response = await _http
           .get(
-            _config.manifestUri(currentEnv),
+            _config.manifestUri(currentEnv, base),
             headers: {'If-None-Match': ?etag},
           )
           .timeout(ContentConfig.requestTimeout);
 
       if (response.statusCode == 304 || currentEnv != env.value) {
-        return;
+        return true;
       }
       if (response.statusCode != 200) {
-        _log('Manifest HTTP ${response.statusCode}');
-        return;
+        _log('Manifest ${base.host} HTTP ${response.statusCode}');
+        return false;
       }
       if (response.bodyBytes.length > ContentConfig.maxObjectBytes) {
         _log('Manifest quá lớn');
-        return;
+        return false;
       }
 
       final raw = jsonDecode(utf8.decode(response.bodyBytes));
       if (raw is! Map<String, dynamic>) {
-        return;
+        return false;
       }
       if (!await _signatureOk(raw)) {
         _log('Manifest không có chữ ký hợp lệ, bỏ qua');
-        return;
+        return false;
       }
       final manifest = ContentManifest.fromJson(raw);
       if (!_acceptable(manifest, currentEnv)) {
-        return;
+        return false;
       }
 
       final current = _active;
@@ -239,7 +266,7 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
         _log(
           'Bỏ qua manifest cũ hơn (${manifest.version} < ${current.version})',
         );
-        return;
+        return false;
       }
 
       // Luật kill có hiệu lực ngay, kể cả khi tải file bên dưới thất bại.
@@ -255,10 +282,13 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
         _bumpAll();
       }
 
-      final complete = await _downloadObjects(manifest);
-      if (!complete || currentEnv != env.value) {
+      final complete = await _downloadObjects(manifest, base);
+      if (currentEnv != env.value) {
+        return true;
+      }
+      if (!complete) {
         // Lỗi mạng: giữ bản đang dùng, lần sau thử lại.
-        return;
+        return false;
       }
 
       await _store.writeManifest(
@@ -268,8 +298,73 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
       );
       await _activate(manifest);
       await _store.collectGarbage(await _referencedShas());
+      return true;
     } catch (error) {
-      _log('Refresh lỗi: $error');
+      _log('Refresh ${base.host} lỗi: $error');
+      return false;
+    }
+  }
+
+  /// Snapshot đóng kèm bản build (lệnh `bundle`): máy chưa có cache, hoặc
+  /// cache cũ hơn snapshot, được chép snapshot vào cache trước khi đọc. Nhờ
+  /// vậy máy cài mới mà không tải được gì vẫn có nội dung lúc phát hành.
+  Future<void> _seedFromBundle() async {
+    if (_config.bundleDir == null) {
+      return;
+    }
+    final currentEnv = env.value;
+    final Map<String, dynamic> raw;
+    try {
+      final decoded = jsonDecode(
+        await _bundle.loadString(
+          _config.bundledManifestAsset(currentEnv),
+          cache: false,
+        ),
+      );
+      if (decoded is! Map<String, dynamic>) {
+        return;
+      }
+      raw = decoded;
+    } catch (_) {
+      return; // Bản build không đóng kèm snapshot.
+    }
+    try {
+      if (!await _signatureOk(raw)) {
+        _log('Snapshot đóng kèm không có chữ ký hợp lệ, bỏ qua');
+        return;
+      }
+      final manifest = ContentManifest.fromJson(raw);
+      if (!_acceptable(manifest, currentEnv)) {
+        return;
+      }
+      final onDisk = await _store.readManifest(currentEnv);
+      final diskVersion = (onDisk?['version'] as num?)?.toInt();
+      if (diskVersion != null && diskVersion >= manifest.version) {
+        return;
+      }
+      for (final entry in manifest.entries.values) {
+        if (await _store.hasObject(entry.sha256)) {
+          continue;
+        }
+        try {
+          final data = await _bundle.load(
+            _config.bundledObjectAsset(entry.sha256),
+          );
+          final bytes = data.buffer.asUint8List(
+            data.offsetInBytes,
+            data.lengthInBytes,
+          );
+          if (sha256OfBytes(bytes) == entry.sha256) {
+            await _store.writeObject(entry.sha256, bytes);
+          }
+        } catch (_) {
+          // Không có trong snapshot (vd. mục đã bị kill): bỏ qua.
+        }
+      }
+      await _store.writeManifest(currentEnv, raw);
+      _log('Đã nạp snapshot đóng kèm ${manifest.env} v${manifest.version}');
+    } catch (error) {
+      _log('Snapshot đóng kèm lỗi: $error');
     }
   }
 
@@ -300,7 +395,7 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
   /// Tải các file còn thiếu. Trả về `false` khi gặp lỗi mạng (thử lại sau).
   /// File sai sha256 hoặc sai định dạng bị đánh dấu `_rejected`, không chặn
   /// các mục khác.
-  Future<bool> _downloadObjects(ContentManifest manifest) async {
+  Future<bool> _downloadObjects(ContentManifest manifest, Uri base) async {
     final appVersion = _config.appVersion;
     final needed = manifest.entries.values.where(
       (entry) =>
@@ -312,20 +407,10 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
       if (await _store.hasObject(entry.sha256)) {
         continue;
       }
-      final http.Response response;
-      try {
-        response = await _http
-            .get(_config.objectUri(entry.sha256))
-            .timeout(ContentConfig.requestTimeout);
-      } catch (error) {
-        _log('Tải ${entry.key} lỗi: $error');
+      final bytes = await _fetchObject(entry, base);
+      if (bytes == null) {
         return false;
       }
-      if (response.statusCode != 200) {
-        _log('Tải ${entry.key} HTTP ${response.statusCode}');
-        return false;
-      }
-      final bytes = response.bodyBytes;
       if (bytes.length > ContentConfig.maxObjectBytes ||
           sha256OfBytes(bytes) != entry.sha256) {
         _log('File ${entry.key} sai sha256 hoặc quá lớn');
@@ -340,6 +425,27 @@ class ContentRepository extends GetxService with WidgetsBindingObserver {
       await _store.writeObject(entry.sha256, bytes);
     }
     return true;
+  }
+
+  /// Tải file của [entry] từ [base], lỗi thì thử các địa chỉ còn lại.
+  Future<List<int>?> _fetchObject(ContentEntry entry, Uri base) async {
+    for (final source in [
+      base,
+      ..._config.baseUrls.where((url) => url != base),
+    ]) {
+      try {
+        final response = await _http
+            .get(_config.objectUri(entry.sha256, source))
+            .timeout(ContentConfig.requestTimeout);
+        if (response.statusCode == 200) {
+          return response.bodyBytes;
+        }
+        _log('Tải ${entry.key} từ ${source.host} HTTP ${response.statusCode}');
+      } catch (error) {
+        _log('Tải ${entry.key} từ ${source.host} lỗi: $error');
+      }
+    }
+    return null;
   }
 
   Future<void> _activate(ContentManifest manifest) async {

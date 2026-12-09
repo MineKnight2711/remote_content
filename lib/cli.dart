@@ -15,3 +15,4 @@ export 'src/cli/project.dart';
 export 'src/cli/publish.dart';
 export 'src/cli/requirements.dart';
 export 'src/cli/signing.dart';
+export 'src/cli/snapshot.dart';

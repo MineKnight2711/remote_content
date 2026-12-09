@@ -23,8 +23,11 @@ enum ContentEnv {
 ///
 /// Các khóa (đọc từ `.env` qua [ContentConfig.fromValues] hoặc
 /// `--dart-define`):
-/// - `CONTENT_BASE_URL`: gốc của Worker (https). Để trống thì tắt hoàn toàn
-///   nội dung từ xa (app chạy bằng UI/chuỗi có sẵn).
+/// - `CONTENT_BASE_URL`: gốc của Worker (https). Nhiều địa chỉ cách nhau bởi
+///   dấu phẩy: địa chỉ đầu là chính, các địa chỉ sau là bản sao dự phòng (cùng
+///   cấu trúc `/v1/...`, xem `export`), thử lần lượt khi địa chỉ trước lỗi.
+///   Để trống thì tắt hoàn toàn nội dung từ xa (app chạy bằng UI/chuỗi có
+///   sẵn).
 /// - `CONTENT_ENV`: `staging` hoặc `prod` (mặc định `prod`).
 /// - `CONTENT_APP_ID`: mã app trên Worker. Một Worker phục vụ nhiều app.
 /// - `CONTENT_PUBLIC_KEYS`: public key Ed25519 (base64, cách nhau bởi dấu
@@ -36,7 +39,12 @@ class ContentConfig {
     required this.defaultEnv,
     required this.appVersion,
     this.publicKeys = const [],
+    this.mirrorUrls = const [],
+    this.bundleDir = defaultBundleDir,
   });
+
+  /// Thư mục asset chứa snapshot nội dung đóng kèm bản build (lệnh `bundle`).
+  static const defaultBundleDir = 'assets/remote_content/';
 
   /// Đọc cấu hình bằng [read] (vd. `dotenv.maybeGet`). Khóa nào [read] trả
   /// `null` (hoặc ném lỗi) thì lấy từ `--dart-define`.
@@ -56,21 +64,12 @@ class ContentConfig {
       return raw.trim().replaceAll('"', '').replaceAll("'", '');
     }
 
-    final rawUrl = value('CONTENT_BASE_URL');
-    Uri? baseUrl;
-    if (rawUrl.isNotEmpty) {
-      final normalized = rawUrl.endsWith('/') ? rawUrl : '$rawUrl/';
-      final parsed = Uri.tryParse(normalized);
-      if (parsed != null &&
-          parsed.scheme == 'https' &&
-          parsed.host.isNotEmpty) {
-        baseUrl = parsed;
-      }
-    }
+    final urls = parseBaseUrls(value('CONTENT_BASE_URL'));
 
     final rawAppId = value('CONTENT_APP_ID');
     return ContentConfig(
-      baseUrl: baseUrl,
+      baseUrl: urls.firstOrNull,
+      mirrorUrls: urls.skip(1).toList(),
       appId: appIdPattern.hasMatch(rawAppId) ? rawAppId : defaultAppId,
       defaultEnv: ContentEnv.tryParse(value('CONTENT_ENV')) ?? ContentEnv.prod,
       appVersion: appVersion,
@@ -115,6 +114,13 @@ class ContentConfig {
   static final appIdPattern = RegExp(r'^[a-z0-9_-]{1,64}$');
 
   final Uri? baseUrl;
+
+  /// Bản sao dự phòng của [baseUrl], thử theo thứ tự khi địa chỉ trước lỗi.
+  final List<Uri> mirrorUrls;
+
+  /// Thư mục asset của snapshot đóng kèm (`null`: không dùng).
+  final String? bundleDir;
+
   final String appId;
   final ContentEnv defaultEnv;
   final String appVersion;
@@ -124,10 +130,41 @@ class ContentConfig {
 
   bool get requiresSignature => publicKeys.isNotEmpty;
 
-  Uri manifestUri(ContentEnv env) =>
-      baseUrl!.resolve('v1/$appId/${env.name}/manifest.json');
+  /// [baseUrl] rồi tới [mirrorUrls].
+  List<Uri> get baseUrls => [?baseUrl, ...mirrorUrls];
 
-  Uri objectUri(String sha256) => baseUrl!.resolve('v1/$appId/o/$sha256.json');
+  Uri manifestUri(ContentEnv env, [Uri? base]) =>
+      (base ?? baseUrl!).resolve('v1/$appId/${env.name}/manifest.json');
+
+  Uri objectUri(String sha256, [Uri? base]) =>
+      (base ?? baseUrl!).resolve('v1/$appId/o/$sha256.json');
+
+  /// Asset manifest của snapshot cho [env].
+  String bundledManifestAsset(ContentEnv env) =>
+      '${bundleDir ?? defaultBundleDir}manifest.${env.name}.json';
+
+  /// Asset của một file nội dung trong snapshot.
+  String bundledObjectAsset(String sha256) =>
+      '${bundleDir ?? defaultBundleDir}$sha256.json';
+
+  /// Các địa chỉ https hợp lệ trong [raw] (cách nhau bởi dấu phẩy), bỏ trùng.
+  static List<Uri> parseBaseUrls(String raw) {
+    final urls = <Uri>[];
+    for (final part in raw.split(',')) {
+      final text = part.trim();
+      if (text.isEmpty) {
+        continue;
+      }
+      final parsed = Uri.tryParse(text.endsWith('/') ? text : '$text/');
+      if (parsed != null &&
+          parsed.scheme == 'https' &&
+          parsed.host.isNotEmpty &&
+          !urls.contains(parsed)) {
+        urls.add(parsed);
+      }
+    }
+    return urls;
+  }
 
   /// Giá trị `--dart-define` của một khóa trong [keys].
   static String dartDefine(String key) => switch (key) {

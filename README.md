@@ -327,11 +327,61 @@ Chạy ở gốc app: `dart run remote_content <lệnh>` (`help` để xem đủ
 | `status <env>` | manifest đang chạy |
 | `keygen` / `verify <file>` | tạo key ký / kiểm chữ ký với `.env` |
 | `gen-l10n [--check]` | sinh lớp ghi đè cho gen-l10n |
+| `bundle [env]` | chép bản đang chạy (mặc định prod) vào `assets/remote_content/` để đóng kèm bản build |
+| `export [env] --out DIR` | dựng bản sao tĩnh `v1/<app>/...` của bản đang chạy |
 
 Version manifest mới luôn lớn hơn bản đang chạy. Biến môi trường: `WRANGLER`
 (mặc định `npx wrangler`), `CONTENT_R2_BUCKET` (`app-content`),
 `CONTENT_SIGNING_KEY_FILE` (mặc định `~/.config/app-content/<app>.ed25519.key`),
-`CONTENT_REQUIRE_SIGNING=1`, `CONTENT_YES=1`.
+`CONTENT_REQUIRE_SIGNING=1`, `CONTENT_YES=1`, `CONTENT_MIRROR_DIR` (thư mục
+bản sao tĩnh mà `publish` ghi thêm vào).
+
+## Khi server nội dung lỗi
+
+Chỉ manifest tải được (HTTP 200), đúng chữ ký và mới hơn mới thay được nội
+dung. Server sập, mất mạng, 404, 5xx, hết thời gian chờ đều giữ nguyên bản
+đang có trên máy (cache không hết hạn). Hai lớp nữa cho máy chưa có cache và
+cho lúc cần sửa khi server chính hỏng:
+
+1. **Snapshot đóng kèm.** Trước mỗi lần build phát hành:
+
+   ```bash
+   dart run remote_content bundle prod
+   ```
+
+   rồi khai báo một lần trong `pubspec.yaml`:
+
+   ```yaml
+   flutter:
+     assets:
+       - assets/remote_content/
+   ```
+
+   Máy cài mới (hoặc xoá dữ liệu) nạp snapshot ngay lúc mở app, không cần
+   mạng. Snapshot cũng được kiểm chữ ký; máy đã có bản mới hơn thì bỏ qua.
+   Nên commit `assets/remote_content/` để bản build nào cũng có.
+
+2. **Bản sao dự phòng.** Host thêm một bản tĩnh ở nơi khác (Firebase Hosting,
+   GitHub Pages, S3, server riêng):
+
+   ```bash
+   dart run remote_content export --out build/mirror   # prod + staging
+   ```
+
+   deploy thư mục đó, rồi khai báo trong `.env`:
+
+   ```
+   CONTENT_BASE_URL=https://content.example.com,https://mirror.example.net
+   ```
+
+   Đặt `CONTENT_MIRROR_DIR=build/mirror` thì mỗi lần `publish`/`kill`/
+   `rollback` ghi luôn vào đó, chỉ cần deploy lại. Bản sao phải là https và
+   giữ nguyên bytes manifest (chữ ký). Kill cũng phải tới được bản sao: khi
+   server chính hỏng, app chỉ thấy luật kill nếu nó có ở bản sao.
+
+Lưu ý: để trống `CONTENT_BASE_URL` là tắt hẳn nội dung từ xa, kể cả
+snapshot; app chạy bằng UI có sẵn. Muốn bỏ server mà vẫn giữ giao diện đã làm
+thì chuyển giao diện đó vào code native.
 
 ## An toàn
 

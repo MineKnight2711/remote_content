@@ -115,6 +115,30 @@ Future<int> runDoctor(CliArgs args) async {
     'dart run remote_content keygen --app $appId',
   );
 
+  // Snapshot đóng kèm: máy cài mới vẫn có nội dung khi server/mạng lỗi.
+  const bundleDir = 'assets/remote_content/';
+  final bundled = File('${root.path}/${bundleDir}manifest.prod.json');
+  final pubspec = File('${root.path}/pubspec.yaml');
+  check(
+    bundled.existsSync() &&
+        pubspec.existsSync() &&
+        pubspec.readAsStringSync().contains(bundleDir),
+    'Snapshot prod đóng kèm bản build ($bundleDir)',
+    'dart run remote_content bundle prod, thêm "- $bundleDir" vào flutter '
+        'assets; chạy lại trước mỗi lần build phát hành',
+  );
+  final dotEnv = readEnvFile(File('${root.path}/.env'));
+  final urls = (dotEnv['CONTENT_BASE_URL'] ?? '')
+      .split(',')
+      .where((u) => u.trim().isNotEmpty)
+      .length;
+  info(
+    urls > 1
+        ? 'Địa chỉ nội dung: 1 chính + ${urls - 1} bản sao dự phòng'
+        : 'Địa chỉ nội dung: chỉ 1 (thêm bản sao: CONTENT_BASE_URL=chính,sao; '
+              'xem export)',
+  );
+
   final routeFiles = findRouteFiles(root);
   final result = analyzeRoutes(root, routeFiles);
   int count(RouteStatus s) => result.routes.where((r) => r.status == s).length;

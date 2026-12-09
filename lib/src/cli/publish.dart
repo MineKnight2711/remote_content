@@ -4,6 +4,7 @@ import 'dart:io';
 import 'build.dart';
 import 'project.dart';
 import 'signing.dart';
+import 'snapshot.dart';
 
 const manifestCache = 'public, max-age=60';
 const objectCache = 'public, max-age=31536000, immutable';
@@ -93,12 +94,21 @@ class R2Client {
 /// Các lệnh đẩy nội dung lên R2. File bất biến được đẩy trước, manifest đẩy
 /// sau cùng, nên app không bao giờ thấy manifest trỏ tới file chưa có.
 class Publisher {
-  Publisher(this.project, {R2Client? r2, this.assumeYes = false})
-    : r2 = r2 ?? R2Client.fromEnvironment(project);
+  Publisher(
+    this.project, {
+    R2Client? r2,
+    this.assumeYes = false,
+    MirrorTree? mirror,
+  }) : r2 = r2 ?? R2Client.fromEnvironment(project),
+       mirror = mirror ?? MirrorTree.fromSettings(project);
 
   final ContentProject project;
   final R2Client r2;
   final bool assumeYes;
+
+  /// Thư mục bản sao tĩnh (`CONTENT_MIRROR_DIR`): mọi file và manifest đẩy
+  /// lên R2 cũng được ghi vào đây, để deploy lên host dự phòng.
+  final MirrorTree? mirror;
 
   String get app => project.app;
 
@@ -128,11 +138,9 @@ class Publisher {
     }
     _confirmProd(env, 'Publish nội dung $app v$version lên PROD?');
     for (final sha in output.objects.keys) {
-      await r2.put(
-        'apps/$app/objects/$sha.json',
-        File('${out.path}/objects/$sha.json'),
-        objectCache,
-      );
+      final file = File('${out.path}/objects/$sha.json');
+      await r2.put('apps/$app/objects/$sha.json', file, objectCache);
+      mirror?.writeObject(sha, file.readAsBytesSync());
     }
     await _putManifest(env, File('${out.path}/manifest.json'), version);
   }
@@ -248,6 +256,14 @@ class Publisher {
     await r2.put(_manifestKey(env, version), file, objectCache);
     await r2.put(_manifestKey(env), file, manifestCache);
     stdout.writeln('Đã publish $app/$env v$version');
+    final tree = mirror;
+    if (tree != null) {
+      tree.writeManifest(env, file.readAsBytesSync());
+      stdout.writeln(
+        'Đã ghi bản sao vào ${tree.root.path}: nhớ deploy thư mục này lên '
+        'host dự phòng.',
+      );
+    }
   }
 
   Future<File> _writeSigned(Map<String, dynamic> manifest, File file) async {

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_content/remote_content.dart';
 
@@ -78,6 +79,23 @@ void main() {
   });
 
   group('ContentConfig.fromValues', () {
+    test('nhiều địa chỉ: đầu là chính, sau là bản sao (bỏ http, trùng)', () {
+      final config = ContentConfig.fromValues(
+        (key) => {
+          'CONTENT_BASE_URL':
+              'https://a.dev, http://insecure.dev,https://b.dev/x,https://a.dev/',
+        }[key],
+        appVersion: '1.0.0',
+        defaultAppId: 'demo',
+      );
+      expect(config.baseUrl, Uri.parse('https://a.dev/'));
+      expect(config.mirrorUrls, [Uri.parse('https://b.dev/x/')]);
+      expect(
+        config.manifestUri(ContentEnv.prod, config.mirrorUrls.first),
+        Uri.parse('https://b.dev/x/v1/demo/prod/manifest.json'),
+      );
+    });
+
     test('chuẩn hóa URL, chỉ nhận https, app id lạ thì dùng mặc định', () {
       final values = {
         'CONTENT_BASE_URL': '"https://c.example.workers.dev"',
@@ -173,9 +191,12 @@ void main() {
     ContentRepository build({
       String appVersion = '1.2.2',
       List<List<int>> publicKeys = const [],
+      FakeWorker? mirror,
+      AssetBundle? bundle,
     }) => ContentRepository(
       config: ContentConfig(
         baseUrl: Uri.parse('https://content.test/'),
+        mirrorUrls: [if (mirror != null) Uri.parse('https://mirror.test/')],
         appId: 'demo',
         defaultEnv: ContentEnv.staging,
         appVersion: appVersion,
@@ -183,7 +204,10 @@ void main() {
       ),
       store: ContentStore(tempDir),
       envOverrideStore: envStore,
-      httpClient: worker.client(),
+      httpClient: mirror == null
+          ? worker.client()
+          : FakeWorker.hosts({'content.test': worker, 'mirror.test': mirror}),
+      bundle: bundle ?? FakeBundle(const {}),
     )..uiValidator = (entry, json) => json['type'] is String;
 
     setUp(() async {
@@ -306,6 +330,109 @@ void main() {
       final repo = build();
       await repo.refresh(force: true);
       expect(repo.slot('home.notice'), isNull);
+    });
+
+    test('server chính lỗi hoặc 404: lấy từ bản sao, kể cả file', () async {
+      final mirror = FakeWorker();
+      final sha = mirror.add({'type': 'text', 'data': 'Từ bản sao'});
+      mirror.manifest = manifestJson(
+        version: 5,
+        slots: {
+          'home.notice': {'sha256': sha},
+        },
+      );
+      worker.fail = true;
+      final repo = build(mirror: mirror);
+      await repo.refresh(force: true);
+      expect(repo.slot('home.notice')?.json['data'], 'Từ bản sao');
+
+      // Chính sống lại nhưng thiếu file (vd. bucket bị xoá một phần).
+      worker
+        ..fail = false
+        ..manifest = mirror.manifest;
+      final sha2 = mirror.add({'type': 'text', 'data': 'Bản 6'});
+      final v6 = manifestJson(
+        version: 6,
+        slots: {
+          'home.notice': {'sha256': sha2},
+        },
+      );
+      worker
+        ..manifest = v6
+        ..etag = '"p6"';
+      mirror.manifest = v6;
+      await repo.refresh(force: true);
+      expect(repo.slot('home.notice')?.json['data'], 'Bản 6');
+      repo.onClose();
+    });
+
+    test('snapshot đóng kèm: máy mới không có mạng vẫn có nội dung', () async {
+      final slot = utf8.encode(
+        jsonEncode({'type': 'text', 'data': 'Đóng kèm'}),
+      );
+      final slotSha = sha256OfBytes(slot);
+      Map<String, dynamic> manifest(int version) => manifestJson(
+        version: version,
+        slots: {
+          'home.notice': {'sha256': slotSha},
+        },
+      );
+      FakeBundle bundle(int version) => FakeBundle({
+        'assets/remote_content/manifest.staging.json': utf8.encode(
+          jsonEncode(manifest(version)),
+        ),
+        'assets/remote_content/$slotSha.json': slot,
+      });
+
+      worker.fail = true;
+      final fresh = build(bundle: bundle(7));
+      await fresh.init();
+      expect(fresh.activeManifest?.version, 7);
+      expect(fresh.slot('home.notice')?.json['data'], 'Đóng kèm');
+      fresh.onClose();
+
+      // Cache mới hơn snapshot (đã tải bản 9): giữ cache.
+      worker
+        ..fail = false
+        ..manifest = manifestJson(
+          version: 9,
+          slots: {
+            'home.notice': {
+              'sha256': worker.add({'type': 'text', 'data': 'Bản 9'}),
+            },
+          },
+        );
+      await build(bundle: bundle(7)).refresh(force: true);
+      worker.fail = true;
+      final reopened = build(bundle: bundle(7));
+      await reopened.init();
+      expect(reopened.slot('home.notice')?.json['data'], 'Bản 9');
+      reopened.onClose();
+    });
+
+    test('snapshot đóng kèm không có chữ ký hợp lệ thì bỏ qua', () async {
+      final keys = [await _publicKey(_seed)];
+      final slot = utf8.encode(jsonEncode({'type': 'text', 'data': 'x'}));
+      worker.fail = true;
+      final repo = build(
+        publicKeys: keys,
+        bundle: FakeBundle({
+          'assets/remote_content/manifest.staging.json': utf8.encode(
+            jsonEncode(
+              manifestJson(
+                version: 3,
+                slots: {
+                  'home.notice': {'sha256': sha256OfBytes(slot)},
+                },
+              ),
+            ),
+          ),
+          'assets/remote_content/${sha256OfBytes(slot)}.json': slot,
+        }),
+      );
+      await repo.init();
+      expect(repo.activeManifest, isNull);
+      repo.onClose();
     });
 
     test('mở lại app dùng cache trên đĩa khi mất mạng, gửi ETag', () async {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../content/content_config.dart';
 import '../content/manifest_signature.dart';
 import 'automate/doctor.dart';
 import 'automate/init.dart';
@@ -10,6 +11,7 @@ import 'gen_l10n.dart';
 import 'project.dart';
 import 'publish.dart';
 import 'signing.dart';
+import 'snapshot.dart';
 
 const _usage = '''
 Nội dung từ xa (R2 + Worker). Chạy ở thư mục gốc của app:
@@ -22,6 +24,11 @@ Nội dung:
   publish  <staging|prod> [--dry-run]
                                    đóng gói content/<app>/ và đẩy lên R2
   promote                          chép manifest staging hiện tại sang prod
+  bundle   [env] [--out DIR]        chép bản đang chạy (mặc định prod) vào
+                                   assets/remote_content/ để đóng kèm bản
+                                   build (chạy trước mỗi lần build phát hành)
+  export   [env] --out DIR         dựng bản sao tĩnh (v1/<app>/...) của bản
+                                   đang chạy để host dự phòng
   rollback <staging|prod> <version>
                                    dùng lại manifest version cũ
   kill     <staging|prod> <id> [app_lt]
@@ -76,6 +83,10 @@ Future<int> runCli(List<String> arguments) async {
           args,
         ).publish(requireEnv(args.at(1)), dryRun: args.flag('dry-run'));
         return 0;
+      case 'bundle':
+        return await _bundle(args);
+      case 'export':
+        return await _export(args);
       case 'promote':
         await _publisher(args).promote();
         return 0;
@@ -120,6 +131,69 @@ Future<int> runCli(List<String> arguments) async {
     stderr.writeln(error.message);
     return error.code;
   }
+}
+
+Future<int> _bundle(CliArgs args) async {
+  final project = ContentProject.resolve(args);
+  final env = requireEnv(args.at(1) ?? 'prod');
+  final snapshot = await fetchLiveSnapshot(
+    project,
+    env,
+    warn: (message) => stderr.writeln('⚠ $message'),
+  );
+  final dir = Directory(
+    args['out'] ?? '${project.root.path}/${ContentConfig.defaultBundleDir}',
+  );
+  writeBundle(snapshot, dir);
+  stdout.writeln(
+    'Đã đóng kèm ${project.app}/$env v${snapshot.version} '
+    '(${snapshot.objects.length} file, từ ${snapshot.source.host}) vào ${dir.path}',
+  );
+  final pubspec = File('${project.root.path}/pubspec.yaml');
+  final assetLine = ContentConfig.defaultBundleDir;
+  if (args['out'] == null &&
+      pubspec.existsSync() &&
+      !pubspec.readAsStringSync().contains(assetLine)) {
+    stderr.writeln(
+      '⚠ pubspec.yaml chưa khai báo asset "$assetLine" (flutter: assets:), '
+      'bản build sẽ không có snapshot.',
+    );
+  }
+  return 0;
+}
+
+Future<int> _export(CliArgs args) async {
+  final project = ContentProject.resolve(args);
+  final out = args['out'];
+  if (out == null) {
+    throw const CliException('Cách dùng: export [env] --out DIR', 64);
+  }
+  final envs = args.at(1) == null
+      ? const ['prod', 'staging']
+      : [requireEnv(args.at(1))];
+  final tree = MirrorTree(Directory(out).absolute, project.app);
+  for (final env in envs) {
+    final LiveSnapshot snapshot;
+    try {
+      snapshot = await fetchLiveSnapshot(
+        project,
+        env,
+        warn: (message) => stderr.writeln('⚠ $message'),
+      );
+    } on CliException catch (error) {
+      if (envs.length == 1) {
+        rethrow;
+      }
+      stderr.writeln('Bỏ qua $env: ${error.message}');
+      continue;
+    }
+    tree.writeSnapshot(snapshot);
+    stdout.writeln(
+      'Đã xuất ${project.app}/$env v${snapshot.version} '
+      '(${snapshot.objects.length} file) vào ${tree.root.path}',
+    );
+  }
+  return 0;
 }
 
 Publisher _publisher(CliArgs args) =>

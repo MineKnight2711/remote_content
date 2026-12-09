@@ -23,6 +23,10 @@ việc nhỏ, làm được ngay trong package; còn lại cần thiết kế th
 
 ## Phân phối
 
+- **Snapshot cho mọi môi trường.** `bundle` mặc định chỉ prod; bản build
+  staging/QA cần `bundle staging` riêng.
+- **Tự deploy bản sao.** `CONTENT_MIRROR_DIR` chỉ ghi file; deploy lên host
+  dự phòng vẫn làm tay (có thể thêm lệnh `mirror deploy` cho Firebase/S3).
 - **Nhắm đối tượng và phát dần.** Hiện chỉ lọc theo môi trường và
   `min_app`/`max_app`. Thêm điều kiện theo nền tảng, ngôn ngữ, trạng thái đăng
   nhập, % người dùng (băm theo id máy) và thời gian `from`/`until` cho chiến

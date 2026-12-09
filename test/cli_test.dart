@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_content/cli.dart';
 import 'package:remote_content/signing.dart';
 
+import 'helpers.dart';
+
 /// Tạo repo app giả trong thư mục tạm.
 Directory _project({
   Map<String, dynamic>? config,
@@ -127,6 +129,130 @@ void main() {
       expect(args['root'], '/tmp/a');
       expect(args.flag('yes'), isTrue);
     });
+  });
+
+  test('publish ghi cả vào CONTENT_MIRROR_DIR', () async {
+    final root = _project();
+    addTearDown(() => root.deleteSync(recursive: true));
+    final project = ContentProject(root, 'demo');
+    final r2 = _FakeR2(root);
+    final mirror = MirrorTree(Directory('${root.path}/mirror'), 'demo');
+    await Publisher(
+      project,
+      r2: r2,
+      assumeYes: true,
+      mirror: mirror,
+    ).publish('staging');
+
+    final objects = r2.keys.where((k) => k.startsWith('apps/demo/objects/'));
+    expect(objects, isNotEmpty);
+    for (final key in objects) {
+      final sha = key.split('/').last;
+      expect(File('${mirror.root.path}/v1/demo/o/$sha').existsSync(), isTrue);
+    }
+    final manifest = File('${mirror.root.path}/v1/demo/staging/manifest.json');
+    expect(
+      manifest.readAsStringSync(),
+      r2.files['apps/demo/manifests/staging/current.json'],
+    );
+  });
+
+  group('bundle / export', () {
+    test(
+      'lấy bản đang chạy (chính lỗi thì bản sao), kiểm chữ ký, ghi snapshot',
+      () async {
+        final seed = List<int>.generate(32, (i) => 100 + i);
+        final key = base64Encode(await publicKeyOf(seed));
+        final root = _project(
+          files: {
+            '.env':
+                'CONTENT_BASE_URL=https://content.test,https://mirror.test\n'
+                'CONTENT_PUBLIC_KEYS=$key\n',
+          },
+        );
+        addTearDown(() => root.deleteSync(recursive: true));
+        final project = ContentProject(root, 'demo');
+
+        final primary = FakeWorker()..fail = true;
+        final mirror = FakeWorker();
+        final slotSha = mirror.add({'type': 'text', 'data': 'x'});
+        final stringsSha = mirror.add({'homeTitle': 'Trang chủ'});
+        mirror.manifest = await signManifest(
+          manifestJson(
+            version: 8,
+            env: 'prod',
+            strings: {
+              'vi': {'sha256': stringsSha},
+            },
+            slots: {
+              'home.notice': {'sha256': slotSha},
+            },
+          ),
+          seed,
+        );
+        final client = FakeWorker.hosts({
+          'content.test': primary,
+          'mirror.test': mirror,
+        });
+
+        final snapshot = await fetchLiveSnapshot(
+          project,
+          'prod',
+          client: client,
+        );
+        expect(snapshot.version, 8);
+        expect(snapshot.source.host, 'mirror.test');
+        expect(snapshot.objects.keys.toSet(), {slotSha, stringsSha});
+
+        final bundle = Directory('${root.path}/assets/remote_content');
+        bundle.createSync(recursive: true);
+        File('${bundle.path}/${'0' * 64}.json').writeAsStringSync('{}');
+        writeBundle(snapshot, bundle);
+        final names = bundle
+            .listSync()
+            .map((e) => e.uri.pathSegments.last)
+            .toSet();
+        expect(names, {
+          'manifest.prod.json',
+          '$slotSha.json',
+          '$stringsSha.json',
+        });
+        // Manifest giữ nguyên bytes: chữ ký vẫn đúng.
+        final written =
+            jsonDecode(
+                  File('${bundle.path}/manifest.prod.json').readAsStringSync(),
+                )
+                as Map<String, dynamic>;
+        expect(
+          await verifyManifestSignature(written, [await publicKeyOf(seed)]),
+          isTrue,
+        );
+
+        final tree = MirrorTree(Directory('${root.path}/mirror'), 'demo')
+          ..writeSnapshot(snapshot);
+        expect(
+          File('${tree.root.path}/v1/demo/prod/manifest.json').existsSync(),
+          isTrue,
+        );
+        expect(
+          File('${tree.root.path}/v1/demo/o/$slotSha.json').existsSync(),
+          isTrue,
+        );
+
+        // Chữ ký sai ở mọi nơi: từ chối.
+        mirror.manifest = {...mirror.manifest!, 'version': 9};
+        expect(
+          () => fetchLiveSnapshot(project, 'prod', client: client),
+          throwsA(
+            isA<CliException>().having(
+              (e) => e.message,
+              'message',
+              contains('chữ ký không hợp lệ'),
+            ),
+          ),
+        );
+      },
+    );
   });
 
   group('ContentProject.resolve', () {
@@ -690,4 +816,22 @@ esac
       expect('${result.stderr}', contains('NoSuchKey'));
     }, timeout: const Timeout(Duration(minutes: 3)));
   });
+}
+
+class _FakeR2 extends R2Client {
+  _FakeR2(Directory root)
+    : super(bucket: 'b', command: const ['false'], workingDirectory: root.path);
+
+  final files = <String, String>{};
+  List<String> get keys => files.keys.toList();
+
+  @override
+  Future<void> put(String key, File file, String cacheControl) async {
+    files[key] = file.readAsStringSync();
+  }
+
+  @override
+  Future<void> get(String key, File file) async {
+    throw const CliException('NoSuchKey', 1);
+  }
 }

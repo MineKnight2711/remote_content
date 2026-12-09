@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+Chịu được server nội dung lỗi: Cloudflare sập, mất mạng, tài khoản bị khoá.
+
+- Snapshot đóng kèm bản build: `dart run remote_content bundle prod` chép bản
+  đang chạy (đã ký) vào `assets/remote_content/`. Máy chưa có cache, hoặc có
+  cache cũ hơn snapshot, nạp snapshot lúc mở app, không cần mạng.
+- Bản sao dự phòng: `CONTENT_BASE_URL=https://chính,https://sao`. App thử lần
+  lượt khi địa chỉ trước lỗi, 404, sai chữ ký hoặc thiếu file.
+- `export [env] --out DIR` dựng cây file tĩnh `v1/<app>/...` của bản đang
+  chạy để host ở bất kỳ đâu; `publish` ghi thêm vào `CONTENT_MIRROR_DIR` khi
+  có.
+- `doctor` kiểm snapshot đóng kèm và đếm bản sao.
+
 ## 0.2.1
 
 - CLI đọc được file JSON có BOM UTF-8 (chuỗi gốc, nội dung).
