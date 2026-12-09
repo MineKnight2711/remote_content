@@ -90,6 +90,23 @@ final _ordersLayout = <String, dynamic>{
 };
 
 void main() {
+  test('applyTemplate: {{t.khoá}} dùng translate, thiếu thì hiện khoá', () {
+    final json = applyTemplate(
+      {
+        'a': '{{t.menu.profile}}',
+        'b': '{{t.khong.co}} {{name}}',
+        'c': '{{t.x}}',
+      },
+      {'name': 'An'},
+      translate: (key) => key == 'menu.profile'
+          ? 'Hồ sơ'
+          : key == 'x'
+          ? '{{name}}'
+          : null,
+    );
+    expect(json, {'a': 'Hồ sơ', 'b': 'khong.co An', 'c': '{ {name}}'});
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Biến `{{t.<khoá>}}` trong layout: chữ theo ngôn ngữ đang hiển thị, qua
+  `RemoteHost.translate` rồi chuỗi từ xa; vẽ lại khi đổi ngôn ngữ.
+- Khoá `remote.*` trong `strings/<locale>.json` cho chữ chỉ dùng ở layout từ
+  xa (không cần có trong chuỗi gốc).
+- `build` cảnh báo `{{t.*}}` thiếu bản dịch theo `locales`; cấm `"as": "t"`.
+
 ## 0.1.0
 
 Bản đầu, dùng trong VNetrip Shop và VNetrip 4.0.

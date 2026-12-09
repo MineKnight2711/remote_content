@@ -41,7 +41,7 @@ abstract final class RemoteUi {
           applyTemplate(document.json, {
                 ...?RemoteContent.host.globalData?.call(),
                 ...data,
-              })
+              }, translate: translatorFor(context))
               as Map<String, dynamic>;
       final widget = engine.build(context, json);
       if (widget == null) {
@@ -52,6 +52,24 @@ abstract final class RemoteUi {
       _reportLater(document.entry.key, error);
       return null;
     }
+  }
+
+  /// Bộ dịch cho `{{t.<khoá>}}` theo ngôn ngữ của [context]: bản dịch của app
+  /// (`RemoteHost.translate`), rồi chuỗi từ xa của ngôn ngữ đó. Gọi trong
+  /// build nên widget vẽ lại khi đổi ngôn ngữ.
+  static String? Function(String key) translatorFor(BuildContext context) {
+    final language = Localizations.maybeLocaleOf(context)?.languageCode;
+    final own = RemoteContent.host.translate;
+    final remote = language == null
+        ? null
+        : RemoteContent.repository?.strings(language);
+    return (key) {
+      final text = own?.call(key);
+      if (text != null && text != key) {
+        return text;
+      }
+      return remote?[key];
+    };
   }
 
   static void _reportLater(String key, Object error) {

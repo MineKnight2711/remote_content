@@ -11,8 +11,8 @@ việc nhỏ, làm được ngay trong package; còn lại cần thiết kế th
   `SingleChildScrollView`.
 - ★ **`inkWell` của Stac trễ ~300 ms mỗi lần chạm** (luôn gán `onDoubleTap`).
   Đăng ký parser `inkWell` riêng chỉ gán callback có trong JSON.
-- **Đa ngôn ngữ trong layout.** Chữ trong JSON là cố định; thêm biến
-  `{{t.<khoá>}}` đọc chuỗi của app (easy_localization / GetX) và chuỗi từ xa.
+- **Tham số trong chuỗi dịch.** `{{t.<khoá>}}` (0.2.0) chưa điền `{}`/`{tên}`;
+  thêm cú pháp kiểu `{{t.greeting name=user.name}}`.
 - **Màu và kiểu chữ theo theme app.** Hiện dùng mã hex; thêm token
   (`{{theme.primary}}`, kiểu chữ có tên) để layout đổi theo theme.
 - **Ảnh/icon riêng.** Chỉ có Material icon và ảnh mạng; thêm thành phần SVG

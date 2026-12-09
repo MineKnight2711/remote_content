@@ -11,6 +11,7 @@ import 'helpers.dart';
 final _host = RemoteHost(
   allowedRoutes: const {'/orders', '/create-order'},
   allowedUrlHosts: const {'example.com'},
+  translate: (key) => key == 'app.title' ? 'Ứng dụng' : key,
   actions: {
     'selectTab': (context, args) => _selectedTabs.add('${args['tab']}'),
     'submitForm': (context, args) => _submitted.add(RemoteForm.values(context)),
@@ -225,11 +226,16 @@ void main() {
       WidgetTester tester, {
       Map<String, Object> slots = const {},
       Map<String, Object> screens = const {},
+      Map<String, Map<String, String>> strings = const {},
     }) async {
       version++;
       worker
         ..manifest = manifestJson(
           version: version,
+          strings: {
+            for (final MapEntry(:key, :value) in strings.entries)
+              key: {'sha256': worker.add(value)},
+          },
           slots: {
             for (final MapEntry(:key, :value) in slots.entries)
               key: {'sha256': worker.add(value)},
@@ -271,6 +277,49 @@ void main() {
       expect(find.text('Chào An'), findsOneWidget);
       expect(find.text('Hôm nay có 3 đơn mới.'), findsOneWidget);
       expect(find.text('fallback'), findsNothing);
+    });
+
+    testWidgets('{{t.khoá}}: bản dịch app, rồi chuỗi từ xa theo ngôn ngữ', (
+      tester,
+    ) async {
+      await publish(
+        tester,
+        strings: {
+          'vi': {'remote.hi': 'Xin chào'},
+          'en': {'remote.hi': 'Hello'},
+        },
+        slots: {
+          'greet': {
+            'type': 'column',
+            'children': [
+              {'type': 'text', 'data': '{{t.remote.hi}}'},
+              {'type': 'text', 'data': '{{t.app.title|upper}}'},
+              {'type': 'text', 'data': '{{t.khong.co}}'},
+            ],
+          },
+        },
+      );
+      Widget app(String language) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Localizations(
+          locale: Locale(language),
+          delegates: const [DefaultWidgetsLocalizations.delegate],
+          child: const RemoteSlot(id: 'greet', fallback: Text('native')),
+        ),
+      );
+
+      await tester.pumpWidget(app('vi'));
+      await tester.pump();
+      expect(find.text('Xin chào'), findsOneWidget);
+      expect(find.text('ỨNG DỤNG'), findsOneWidget);
+      // Không có bản dịch: hiện khoá để dễ thấy khi QA.
+      expect(find.text('khong.co'), findsOneWidget);
+
+      // Đổi ngôn ngữ: slot vẽ lại với chuỗi của ngôn ngữ mới.
+      await tester.pumpWidget(app('en'));
+      await tester.pump();
+      expect(find.text('Hello'), findsOneWidget);
+      expect(find.text('Xin chào'), findsNothing);
     });
 
     testWidgets('RemoteSlot: thiếu requiredTypes thì dùng fallback', (

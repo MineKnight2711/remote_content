@@ -106,19 +106,32 @@ final _templatePattern = RegExp(r'\{\{\s*([\w.]+)\s*(?:\|\s*(\w+)\s*)?\}\}');
 /// - Nhánh con của khối dữ liệu (`appData.child`, `appRepeat.template`,
 ///   `apiSubmit.onSuccess`…) giữ nguyên các biến mà khối đó gán (`data`,
 ///   `item`, `response`…) để điền sau; [pending] là các biến như vậy.
+/// - `{{t.<khoá>}}` là chuỗi dịch của khoá theo [translate] (mặc định
+///   `RemoteHost.translate`); không có bản dịch thì hiện khoá.
 /// - Giá trị chèn vào không được tạo biến mới: `{{` trong giá trị bị tách.
 Object? applyTemplate(
   Object? json,
   Map<String, Object?> data, {
   Set<String> pending = const {},
   Map<String, RemoteFormatter>? formatters,
-}) => _apply(json, data, pending, formatters ?? RemoteFormatters.current);
+  String? Function(String key)? translate,
+}) => _apply(
+  json,
+  data,
+  pending,
+  formatters ?? RemoteFormatters.current,
+  translate ?? RemoteContent.host.translate,
+);
+
+/// Tiền tố biến dịch: `{{t.<khoá>}}`.
+const translationPrefix = 't.';
 
 Object? _apply(
   Object? json,
   Map<String, Object?> data,
   Set<String> pending,
   Map<String, RemoteFormatter> formatters,
+  String? Function(String key)? translate,
 ) {
   if (json is String) {
     if (!json.contains('{{')) {
@@ -129,7 +142,14 @@ Object? _apply(
       if (pending.contains(path.split('.').first)) {
         return match.group(0)!;
       }
-      final value = lookupValue(data, path);
+      final Object? value;
+      if (path.startsWith(translationPrefix) &&
+          path.length > translationPrefix.length) {
+        final key = path.substring(translationPrefix.length);
+        value = translate?.call(key) ?? key;
+      } else {
+        value = lookupValue(data, path);
+      }
       final formatter = match.group(2) == null
           ? null
           : formatters[match.group(2)];
@@ -150,11 +170,15 @@ Object? _apply(
               ? pending
               : {...pending, ...?bound[entry.key]},
           formatters,
+          translate,
         ),
     };
   }
   if (json is List) {
-    return [for (final item in json) _apply(item, data, pending, formatters)];
+    return [
+      for (final item in json)
+        _apply(item, data, pending, formatters, translate),
+    ];
   }
   return json;
 }

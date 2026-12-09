@@ -213,6 +213,75 @@ void main() {
       expect(message, contains('openRemote cần "id" hợp lệ'));
     });
 
+    test(
+      '{{t.khoá}}: cảnh báo thiếu bản dịch, khoá remote.* không cần gốc',
+      () {
+        final root = _project(
+          config: {
+            'json': 'langs/{locale}.json',
+            'policy': {'routes': <String>[]},
+            'strings': {
+              'vi': {'file': 'strings/vi.json'},
+              'en': {
+                'file': 'strings/en.json',
+                'envs': ['staging'],
+              },
+            },
+            'slots': {
+              'menu': {'file': 'slots/menu.json'},
+            },
+          },
+          files: {
+            'langs/vi.json': {
+              'menu': {'profile': 'Hồ sơ', 'only_vi': 'Chỉ có tiếng Việt'},
+            },
+            'langs/en.json': {
+              'menu': {'profile': 'Profile'},
+            },
+            'content/demo/strings/vi.json': {
+              'menu.profile': 'Hồ sơ cá nhân',
+              'remote.edit': 'Sửa hồ sơ',
+            },
+            'content/demo/strings/en.json': {'remote.edit': 'Edit profile'},
+            'content/demo/slots/menu.json': {
+              'type': 'column',
+              'children': [
+                {'type': 'text', 'data': '{{t.menu.profile}}'},
+                {'type': 'text', 'data': '{{t.remote.edit}}'},
+                {'type': 'text', 'data': '{{t.menu.only_vi|upper}}'},
+              ],
+            },
+          },
+        );
+        addTearDown(() => root.deleteSync(recursive: true));
+        final project = ContentProject(root, 'demo');
+
+        final staging = buildManifest(project, env: 'staging').warnings;
+        expect(staging.where((w) => w.contains('{{t.')), [
+          contains('{{t.menu.only_vi}} chưa có bản dịch en (staging)'),
+        ]);
+        // strings/en chỉ có ở staging: bản prod thiếu remote.edit tiếng Anh.
+        final prod = buildManifest(project, env: 'prod').warnings;
+        expect(prod.where((w) => w.contains('{{t.')), [
+          contains('{{t.remote.edit}} chưa có bản dịch en (prod)'),
+          contains('{{t.menu.only_vi}} chưa có bản dịch en (prod)'),
+        ]);
+
+        File('${root.path}/content/demo/slots/menu.json').writeAsStringSync(
+          jsonEncode({
+            'type': 'appRepeat',
+            'items': '[]',
+            'as': 't',
+            'template': {'type': 'text', 'data': 'x'},
+          }),
+        );
+        expect(
+          _errorsOf(() => buildManifest(project, env: 'prod')),
+          contains('"as": "t" trùng biến dịch'),
+        );
+      },
+    );
+
     test('fallback_route ngoài policy.routes bị từ chối', () {
       final root = _project();
       addTearDown(() => root.deleteSync(recursive: true));

@@ -91,6 +91,7 @@ RemoteHost buildRemoteHost() => RemoteHost(
   globalData: () => {'user.name': Get.find<AuthService>().user?.name},
   showToast: (m, {title, type = RemoteToastType.info}) => AppToast.show(m),
   texts: () => RemoteTexts(unavailableTitle: ...), // nếu có l10n riêng
+  translate: (key) => tr(key),                      // {{t.<khoá>}} (easy_localization)
 );
 ```
 
@@ -158,6 +159,24 @@ Deep link `https://<domain>/r/<id>?...`: `RemoteDeepLink.screenId(uri)`,
 - **easy_localization / JSON**: `remoteStrings('vi')` trả `{khóa.lồng: chuỗi}`
   để trộn vào bản dịch; khai báo `"json": "assets/langs/{locale}.json"` trong
   `content.json` để CLI kiểm khóa.
+
+### 6. Chữ trong layout theo ngôn ngữ: `{{t.<khoá>}}`
+
+Layout dùng khoá thay cho chữ cố định, một file cho mọi ngôn ngữ:
+
+```json
+{"type": "text", "data": "{{t.setting_profile_screen.menu_profile}}"}
+```
+
+- Tra theo ngôn ngữ đang hiển thị: `RemoteHost.translate` của app (đã gồm chuỗi
+  từ xa nếu app trộn vào bản dịch), rồi `strings/<locale>.json` từ xa. Không
+  có thì hiện khoá. Đổi ngôn ngữ thì slot/màn vẽ lại.
+- Chữ mới chỉ dùng cho layout: đặt khoá `remote.*` trong mọi
+  `strings/<locale>.json` (không cần có trong chuỗi gốc của app).
+- `build` cảnh báo khoá thiếu bản dịch ở ngôn ngữ nào (`"locales": ["vi",
+  "en"]` trong content.json, mặc định các ngôn ngữ của `strings`).
+- Dùng được định dạng: `{{t.menu.title|upper}}`. Chưa hỗ trợ tham số
+  (`{}`/`{tên}`) trong chuỗi dịch.
 
 ## Màn có chức năng native
 

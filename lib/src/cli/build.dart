@@ -167,6 +167,8 @@ BuildOutput buildManifest(
     'env': env,
   };
   final objects = <String, List<int>>{};
+  final remoteStrings = <String, Map>{};
+  final translationUses = <String, Set<String>>{};
 
   for (final kind in contentKinds) {
     final section = <String, dynamic>{};
@@ -209,8 +211,22 @@ BuildOutput buildManifest(
 
       if (kind == 'strings') {
         strings.validate(id, decoded, errors);
+        if (decoded is Map) {
+          remoteStrings[id] = decoded;
+        }
       } else {
-        validateUi('$kind/$id', decoded, policy, errors, warnings: warnings);
+        final keys = <String>{};
+        validateUi(
+          '$kind/$id',
+          decoded,
+          policy,
+          errors,
+          warnings: warnings,
+          translationKeys: keys,
+        );
+        for (final key in keys) {
+          translationUses.putIfAbsent(key, () => {}).add('$kind/$id');
+        }
         _checkRequirement('$kind/$id', decoded, requirements, errors);
       }
 
@@ -235,6 +251,14 @@ BuildOutput buildManifest(
     manifest[kind] = section;
   }
   manifest['kill'] = config['kill'] ?? const [];
+  _checkTranslations(
+    config,
+    strings,
+    remoteStrings,
+    translationUses,
+    env,
+    warnings,
+  );
   final api = policy.apiManifest;
   if (api != null) {
     manifest['api'] = api;
@@ -252,6 +276,59 @@ BuildOutput buildManifest(
     objects: objects,
     warnings: warnings,
   );
+}
+
+/// Khoá mới chỉ dùng cho layout từ xa: không cần có trong chuỗi gốc của app.
+const remoteOnlyKeyPrefix = 'remote.';
+
+/// `{{t.<khoá>}}` phải dịch được ở mọi ngôn ngữ (`"locales"` trong
+/// content.json, mặc định các ngôn ngữ trong `strings`): có trong chuỗi từ xa
+/// của bản build này, hoặc trong chuỗi gốc của app (khoá `remote.*` luôn phải
+/// có trong chuỗi từ xa).
+void _checkTranslations(
+  Map<String, dynamic> config,
+  StringsSource source,
+  Map<String, Map> remoteStrings,
+  Map<String, Set<String>> uses,
+  String env,
+  List<String> warnings,
+) {
+  if (uses.isEmpty) {
+    return;
+  }
+  final declared = config['locales'];
+  final locales = <String>{
+    if (declared is List) ...declared.whereType<String>(),
+    if (declared is! List && config['strings'] is Map)
+      ...(config['strings'] as Map).keys.whereType<String>(),
+  };
+  if (locales.isEmpty) {
+    final remoteKeys = uses.keys.where(
+      (key) => key.startsWith(remoteOnlyKeyPrefix),
+    );
+    for (final key in remoteKeys) {
+      warnings.add(
+        '${uses[key]!.join(', ')}: {{t.$key}} cần bản dịch trong '
+        'strings/<locale>.json',
+      );
+    }
+    return;
+  }
+  for (final MapEntry(:key, value: where) in uses.entries) {
+    final missing = [
+      for (final locale in locales)
+        if (!(remoteStrings[locale]?.containsKey(key) ?? false) &&
+            (key.startsWith(remoteOnlyKeyPrefix) ||
+                source.hasKey(locale, key) == false))
+          locale,
+    ];
+    if (missing.isNotEmpty) {
+      warnings.add(
+        '${where.join(', ')}: {{t.$key}} chưa có bản dịch '
+        '${missing.join(', ')} ($env) — thêm vào strings/<locale>.json',
+      );
+    }
+  }
 }
 
 /// Ký và ghi kết quả vào [out]: `objects/<sha>.json`, `manifest.json`,
@@ -356,6 +433,7 @@ void validateUi(
   ContentPolicy policy,
   List<String> errors, {
   List<String>? warnings,
+  Set<String>? translationKeys,
 }) {
   if (decoded is! Map || decoded['type'] is! String) {
     errors.add('$key: phải là widget JSON có "type"');
@@ -401,6 +479,8 @@ void validateUi(
     if (as != null &&
         (as is! String || !RemoteBlocks.namePattern.hasMatch(as))) {
       errors.add('$key: "as" phải là tên biến ($path)');
+    } else if (as == 't') {
+      errors.add('$key: "as": "t" trùng biến dịch {{t.<khoá>}} ($path)');
     }
     if (type == RemoteBlocks.data) {
       checkEndpoint(node, path, write: false);
@@ -437,6 +517,12 @@ void validateUi(
     for (final match in templateUsePattern.allMatches(text)) {
       final variable = match.group(1)!;
       final formatter = match.group(2);
+      if (variable.startsWith('t.') && !bound.contains('t')) {
+        if (variable.length > 2) {
+          translationKeys?.add(variable.substring(2));
+        }
+        continue;
+      }
       if (formatter != null && !policy.formatters.contains(formatter)) {
         errors.add(
           '$key: định dạng "$formatter" không có '
@@ -552,9 +638,16 @@ abstract class StringsSource {
         errors.add('strings/$locale: "$key" phải là chuỗi');
         continue;
       }
+      if (key.startsWith(remoteOnlyKeyPrefix)) {
+        // Khoá chỉ dùng cho {{t.remote.*}} trong layout từ xa.
+        continue;
+      }
       validateKey(locale, key, value, errors);
     }
   }
+
+  /// Chuỗi gốc của app có [key] ở [locale] không; `null` nếu không biết.
+  bool? hasKey(String locale, String key) => null;
 
   void validateKey(
     String locale,
@@ -677,6 +770,9 @@ class _JsonSource extends StringsSource {
     }
     return flattenTranslations(jsonDecode(file.readAsStringSync()));
   });
+
+  @override
+  bool? hasKey(String locale, String key) => _base(locale)?.containsKey(key);
 
   @override
   void validateKey(

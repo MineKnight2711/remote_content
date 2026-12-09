@@ -81,6 +81,7 @@ class RemoteHost {
     this.unavailableBuilder,
     this.api,
     this.formatters = const {},
+    this.translate,
     this.texts = _defaultTexts,
   }) : assert(
          isLoggedIn == null || loginRoute != null,
@@ -132,6 +133,12 @@ class RemoteHost {
   /// Định dạng thêm/ghi đè cho `{{giá_trị|tên}}` (mặc định: `number`,
   /// `money`, `date`, `datetime`, `upper`, `lower`, `trim`, `json`).
   final Map<String, RemoteFormatter> formatters;
+
+  /// Dịch khoá cho `{{t.<khoá>}}` trong layout, theo ngôn ngữ đang hiển thị
+  /// (vd. `tr` của easy_localization, `(k) => k.tr` của GetX). Trả về `null`
+  /// hoặc chính khoá khi không có: package tìm tiếp trong chuỗi từ xa
+  /// (`strings/<locale>.json`) của ngôn ngữ đó, cuối cùng hiện khoá.
+  final String? Function(String key)? translate;
 
   final RemoteTexts Function() texts;
 
