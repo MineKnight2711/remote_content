@@ -1,0 +1,92 @@
+{
+  "type": "scaffold",
+  "backgroundColor": "#FFFFFF",
+  "appBar": {
+    "type": "appBar",
+    "title": {
+      "type": "text",
+      "data": "Ưu đãi cho đại lý"
+    }
+  },
+  "body": {
+    "type": "singleChildScrollView",
+    "padding": 16,
+    "child": {
+      "type": "column",
+      "crossAxisAlignment": "stretch",
+      "children": [
+        {
+          "type": "container",
+          "padding": 16,
+          "decoration": {
+            "color": "#E8F0FA",
+            "borderRadius": 12
+          },
+          "child": {
+            "type": "column",
+            "crossAxisAlignment": "start",
+            "children": [
+              {
+                "type": "text",
+                "data": "Chào {{user.name}}",
+                "style": {
+                  "fontSize": 16,
+                  "fontWeight": "w600",
+                  "color": "#004891"
+                }
+              },
+              {
+                "type": "sizedBox",
+                "height": 6
+              },
+              {
+                "type": "text",
+                "data": "Mã ưu đãi: {{param.code}}",
+                "style": {
+                  "fontSize": 14,
+                  "color": "#424752"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "sizedBox",
+          "height": 16
+        },
+        {
+          "type": "listTile",
+          "leading": {
+            "type": "icon",
+            "icon": "local_offer_outlined",
+            "iconType": "material"
+          },
+          "title": {
+            "type": "text",
+            "data": "Sao chép mã"
+          },
+          "onTap": {
+            "actionType": "copy",
+            "text": "{{param.code}}",
+            "message": "Đã sao chép mã"
+          }
+        },
+        {
+          "type": "sizedBox",
+          "height": 16
+        },
+        {
+          "type": "filledButton",
+          "onPressed": {
+            "actionType": "navigate",
+            "routeName": "/create-order"
+          },
+          "child": {
+            "type": "text",
+            "data": "Tạo đơn ngay"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "type": "inkWell",
+  "onTap": { "actionType": "navigate", "routeName": "/orders" },
+  "child": {
+    "type": "column",
+    "children": [
+      { "type": "text", "data": "Chào {{user.name}}" },
+      { "type": "text", "data": "Hôm nay có {{summary.count}} đơn mới." }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+# Worker phục vụ nội dung từ xa (dùng chung cho nhiều app).
+# Triển khai: cd worker && npx wrangler deploy
+# Tạo bucket lần đầu: npx wrangler r2 bucket create app-content
+
+name = "app-content"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[[r2_buckets]]
+binding = "CONTENT"
+bucket_name = "app-content"

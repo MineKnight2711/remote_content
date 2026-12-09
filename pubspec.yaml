@@ -1,0 +1,29 @@
+name: remote_content
+description: >-
+  Nội dung từ xa cho app Flutter + GetX: chuỗi, widget (slot) và màn hình
+  qua Cloudflare R2 + Worker, render bằng Stac, manifest ký Ed25519.
+version: 0.1.0
+repository: https://github.com/MineKnight2711/remote_content
+publish_to: none
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.6
+  cryptography: ^2.9.0
+  get: ^4.7.2
+  http: ^1.5.0
+  path_provider: ^2.1.5
+  stac: ^1.6.0
+  url_launcher: ^6.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+executables:
+  remote_content:

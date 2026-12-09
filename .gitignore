@@ -1,0 +1,11 @@
+.dart_tool/
+.packages
+build/
+pubspec.lock
+.DS_Store
+.idea/
+*.iml
+worker/node_modules/
+worker/.wrangler/
+.env
+*.ed25519.key
